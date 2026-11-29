@@ -42,6 +42,7 @@ impl App {
         ctl.ff_impact = self.settings.ff_impact_vib;
         ctl.ff_engine = self.settings.ff_engine_vib;
         ctl.ff_fade = self.settings.ff_fade;
+        ctl.ff_curb = self.settings.ff_curb;
         ctl.steer_gain = if self.settings.wheel_lock >= 45.0 {
             (self.settings.wheel_range / self.settings.wheel_lock).clamp(0.1, 20.0)
         } else {

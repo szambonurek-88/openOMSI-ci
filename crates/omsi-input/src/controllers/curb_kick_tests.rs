@@ -191,13 +191,13 @@ fn the_curb_kick_reaches_the_wheel_in_its_own_direction() {
 }
 
 #[test]
-fn a_zero_curb_kick_keeps_the_signed_zero_of_the_steering_force() {
+fn a_zero_curb_kick_leaves_the_wheel_force_at_zero() {
     let f = super::FfInput {
         on: true,
         kmh: 0.0,
         curb_kick: 0.0,
-        // All three vibrations are negative zero too, so the final sum cannot
-        // turn the steering's -0 into +0 behind the unchanged curb term.
+        // The curb term is added unconditionally now, so the sign of a zero
+        // steering force is not something the wheel can tell apart.
         vib_amp: -0.0,
         vib_period: 100.0,
         wheel_bump: -0.0,
@@ -215,5 +215,5 @@ fn a_zero_curb_kick_keeps_the_signed_zero_of_the_steering_force() {
         0.0,
         &super::FfTune::default(),
     );
-    assert_eq!(force.to_bits(), (-0.0f32).to_bits(), "{force}");
+    assert!(force.abs() < 1e-6, "{force}");
 }

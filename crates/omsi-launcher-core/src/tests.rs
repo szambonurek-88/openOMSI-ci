@@ -733,18 +733,26 @@ fn the_wheels_tremble_settings_round_trip() {
         (
             settings["ff_road_vib"].clone(),
             settings["ff_impact_vib"].clone(),
+            settings["ff_curb"].clone(),
             settings["ff_engine_vib"].clone(),
             settings["ff_fade"].clone()
         ),
-        (json!(1.0), json!(1.0), json!(1.0), json!(0.28))
+        (json!(1.0), json!(1.0), json!(1.0), json!(1.0), json!(0.28))
     );
     settings["ff_road_vib"] = json!(1.5);
     settings["ff_impact_vib"] = json!(2.0);
+    settings["ff_curb"] = json!(0.5);
     settings["ff_engine_vib"] = json!(0.0);
     settings["ff_fade"] = json!(0.5);
     let saved = settings_to_text(&settings, None);
     let loaded = settings_from_text(Some(&saved));
-    for key in ["ff_road_vib", "ff_impact_vib", "ff_engine_vib", "ff_fade"] {
+    for key in [
+        "ff_road_vib",
+        "ff_impact_vib",
+        "ff_curb",
+        "ff_engine_vib",
+        "ff_fade",
+    ] {
         assert_eq!(loaded[key], settings[key], "{key} was not saved");
     }
     // the launcher's own line, and a value past what a wheel can be set to
@@ -756,6 +764,7 @@ fn the_wheels_tremble_settings_round_trip() {
         settings_from_text(Some("ff_road_vib=9\n"))["ff_road_vib"],
         4.0
     );
+    assert_eq!(settings_from_text(Some("ff_curb=9\n"))["ff_curb"], 2.0);
     assert_eq!(settings_from_text(Some("ff_fade=12\n"))["ff_fade"], 1.5);
 }
 

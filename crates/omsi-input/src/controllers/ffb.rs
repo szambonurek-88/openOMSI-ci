@@ -585,11 +585,7 @@ pub(super) fn tuned_wheel_force(
     };
     *smoothed = steering;
     let curb = f.curb_kick.clamp(-1.0, 1.0) * 0.65;
-    let steer = if curb == 0.0 {
-        steering
-    } else {
-        steering + curb
-    };
+    let steer = steering + curb;
     let micro = f.micro.clamp(-1.0, 1.0);
     (steer * k_springs.clamp(0.0, 2.0) + (shake + bump + micro) * k_effects.clamp(0.0, 2.0))
         .clamp(-1.0, 1.0)

@@ -808,12 +808,19 @@ fn post_aa_is_read_and_written() {
 fn the_wheels_tremble_and_its_fade_out_survive_a_save() {
     let d = Settings::default();
     assert_eq!(
-        (d.ff_road_vib, d.ff_impact_vib, d.ff_engine_vib, d.ff_fade),
-        (1.0, 1.0, 1.0, 0.28)
+        (
+            d.ff_road_vib,
+            d.ff_impact_vib,
+            d.ff_curb,
+            d.ff_engine_vib,
+            d.ff_fade
+        ),
+        (1.0, 1.0, 1.0, 1.0, 0.28)
     );
     let s = Settings {
         ff_road_vib: 1.5,
         ff_impact_vib: 2.0,
+        ff_curb: 0.5,
         ff_engine_vib: 0.0,
         ff_fade: 0.5,
         ..Default::default()
@@ -821,20 +828,28 @@ fn the_wheels_tremble_and_its_fade_out_survive_a_save() {
     assert_eq!(Settings::from_text(&s.to_text()), s);
     // what the file may hold is held between none and twice as much, and a fade of
     // no more than a second - a number outside is brought back in rather than lost
-    let wild = Settings::from_text("ff_road_vib=9\nff_engine_vib=-3\nff_fade=12\n");
+    let wild = Settings::from_text("ff_road_vib=9\nff_curb=9\nff_engine_vib=-3\nff_fade=12\n");
     assert_eq!(
-        (wild.ff_road_vib, wild.ff_engine_vib, wild.ff_fade),
-        (4.0, 0.0, 1.5)
+        (
+            wild.ff_road_vib,
+            wild.ff_curb,
+            wild.ff_engine_vib,
+            wild.ff_fade
+        ),
+        (4.0, 2.0, 0.0, 1.5)
     );
     // a file that says nothing keeps the wheel feeling as it did out of the box
     let old = Settings::from_text("msaa=1\n");
     assert_eq!(
-        (old.ff_road_vib, old.ff_engine_vib, old.ff_fade),
-        (1.0, 1.0, 0.28)
+        (old.ff_road_vib, old.ff_curb, old.ff_engine_vib, old.ff_fade),
+        (1.0, 1.0, 1.0, 0.28)
     );
     // and one that says nonsense is left as it was
-    let bad = Settings::from_text("ff_road_vib=loud\nff_fade=\n");
-    assert_eq!((bad.ff_road_vib, bad.ff_fade), (1.0, 0.28));
+    let bad = Settings::from_text("ff_road_vib=loud\nff_curb=loud\nff_fade=\n");
+    assert_eq!(
+        (bad.ff_road_vib, bad.ff_curb, bad.ff_fade),
+        (1.0, 1.0, 0.28)
+    );
 }
 
 /// The wet roads' reflections: high in a file that has none (as they were), the three

@@ -1374,7 +1374,7 @@ pub struct Controllers {
     /// stops where it stands).
     pub ff_fade: f32,
     /// How strongly a steered wheel's sideways kick from hitting a curb reaches the wheel
-    /// (1 = default).
+    /// (Settings: `ff_curb`, 0 = none, 1 = default).
     pub ff_curb: f32,
     /// The wheel's rotation over the rotation that is the bus's full lock (Settings:
     /// `wheel_range` / `wheel_lock`; 1 = the whole wheel is the full lock, as OMSI).

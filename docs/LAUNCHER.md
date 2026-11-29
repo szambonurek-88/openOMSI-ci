@@ -403,6 +403,7 @@ Column *Game controllers*. **Set up a wheel or pedals** opens Controls → Game 
 | Invert force feedback by default (`ff_invert`) | wheels with a saved direction keep their own | off |
 | Road texture vibration (`ff_road_vib`) | Off to 400 % | Normal |
 | Impact vibration (`ff_impact_vib`) | Off to 400 % | Normal |
+| Curb kick (`ff_curb`) | Off to 200 % | Normal |
 | Engine vibration (`ff_engine_vib`) | Off to 400 % | Normal |
 | Vibration fade-out (`ff_fade`) | how long a jolt eases away, Off to 1.5 s | 280 ms |
 
