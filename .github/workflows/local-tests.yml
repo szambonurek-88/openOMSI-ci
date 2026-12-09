@@ -1,0 +1,122 @@
+# Only in this fork, never in a pull request: the checks and tests of openOMSI's PR CI, run on
+# my own PC (the self-hosted runner labelled `openomsi`) when I start them by hand, for every
+# branch of my open pull requests to openOMSI-org/openOMSI, or for the branches I name.
+# Each branch is tested as GitHub tests a pull request: merged into today's upstream main.
+name: Local tests (my PC)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branches:
+        description: Branches to test, comma-separated (empty = all my open PRs to openOMSI)
+        required: false
+        default: ""
+      suite:
+        description: "checks = formatting, sizes, layers, translations; tests = checks + cargo test --workspace"
+        type: choice
+        options: [checks, tests]
+        default: tests
+
+permissions:
+  contents: read
+
+# one PC: one run at a time, the next one waits
+concurrency:
+  group: local-tests
+  cancel-in-progress: false
+
+jobs:
+  list:
+    runs-on: [self-hosted, openomsi]
+    outputs:
+      branches: ${{ steps.b.outputs.json }}
+    steps:
+      - id: b
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.branches }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if ($env:WANTED.Trim()) {
+            $list = @($env:WANTED -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          } else {
+            $list = @(gh pr list -R openOMSI-org/openOMSI --author $env:OWNER --state open --limit 200 `
+              --json headRefName,headRepositoryOwner `
+              --jq ".[] | select(.headRepositoryOwner.login == \`"$env:OWNER\`") | .headRefName")
+          }
+          $json = ConvertTo-Json -InputObject @($list) -Compress
+          if ($list.Count -eq 0) { $json = '[]' }
+          "Branches: $($list -join ', ')"
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "json=$json`n")
+
+  test:
+    needs: list
+    if: needs.list.outputs.branches != '[]'
+    name: ${{ matrix.branch }}
+    runs-on: [self-hosted, openomsi]
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        branch: ${{ fromJSON(needs.list.outputs.branches) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      LOCALES: crates/omsi-app/locales
+      # one target folder for every branch: each build reuses what the last one compiled
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../target-local-tests
+    steps:
+      - name: Git Bash
+        shell: powershell
+        run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\Git\bin' -Encoding ascii
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.branch }}
+          fetch-depth: 0
+
+      # as GitHub does for a pull request: HEAD is the branch merged into upstream main, HEAD^1 that main
+      - name: Merge into upstream main
+        run: |
+          git fetch --quiet https://github.com/openOMSI-org/openOMSI.git main
+          branch=$(git rev-parse HEAD)
+          git checkout --quiet --detach FETCH_HEAD
+          if ! git -c user.name=local-tests -c user.email=local-tests@localhost merge --quiet --no-ff --no-edit "$branch"; then
+            echo "::error::${{ matrix.branch }} does not merge cleanly into upstream main:"
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+          echo "BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+          echo "Testing ${{ matrix.branch }} ($(git rev-parse --short "$branch")) on main $(git rev-parse --short HEAD^1)"
+
+      - name: Only the supported renderer is integrated
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-wgpu-only.py
+
+      - name: Translations
+        if: ${{ !cancelled() }}
+        run: |
+          if git diff --quiet "$BASE" HEAD -- "$LOCALES"; then echo "$LOCALES is not changed."; exit 0; fi
+          base="$RUNNER_TEMP/base-locales"
+          rm -rf "$base" && mkdir -p "$base"
+          git archive "$BASE" "$LOCALES" | tar -x -C "$base"
+          python3 .github/scripts/check_locales.py "$base/$LOCALES" "$LOCALES"
+
+      - name: File and function sizes
+        if: ${{ !cancelled() }}
+        run: bash scripts/size-budget.sh --base "$BASE"
+
+      - name: Formatting
+        if: ${{ !cancelled() }}
+        run: bash scripts/format-check.sh
+
+      - name: Crate layers
+        if: ${{ !cancelled() }}
+        run: bash scripts/arch-guard.sh
+
+      - name: Workspace tests
+        if: ${{ !cancelled() && inputs.suite == 'tests' }}
+        run: cargo test --locked --workspace --no-fail-fast
