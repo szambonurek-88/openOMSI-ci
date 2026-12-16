@@ -17,9 +17,9 @@ impl TicketInspection {
             .is_some_and(|(name, departure)| name == &trip.name && *departure == trip.departure)
     }
 
-    fn begin(&mut self, trip: &DutyTrip, draw: u64) {
+    fn begin(&mut self, trip: &DutyTrip, current_stop_index: usize, draw: u64) {
         self.duty = Some((trip.name.clone(), trip.departure));
-        self.stop = choose_inspection_stop(trip, draw);
+        self.stop = choose_inspection_stop(trip, current_stop_index, draw);
         self.inspector = None;
         self.completed = false;
     }
@@ -40,12 +40,12 @@ impl TicketInspection {
     }
 }
 
-fn choose_inspection_stop(trip: &DutyTrip, draw: u64) -> Option<(i64, String)> {
+fn choose_inspection_stop(trip: &DutyTrip, current_stop_index: usize, draw: u64) -> Option<(i64, String)> {
     let candidates: Vec<_> = trip
         .stops
         .iter()
         .enumerate()
-        .filter(|(index, (_, _, stops))| *index > 0 && *index + 1 < trip.stops.len() && *stops)
+        .filter(|(index, (_, _, stops))| *index > current_stop_index && *index + 1 < trip.stops.len() && *stops)
         .map(|(_, (id, name, _))| (*id, name.clone()))
         .collect();
     (!candidates.is_empty()).then(|| candidates[(draw % candidates.len() as u64) as usize].clone())
@@ -80,8 +80,8 @@ impl PeopleSim {
         if !same {
             self.abandon_inspector(remove);
             let draw = self.rand();
-            if let Some((trip, _, _)) = self.duty.as_ref() {
-                self.ticket_inspection.begin(trip, draw);
+            if let Some((trip, current_stop_index, _)) = self.duty.as_ref() {
+                self.ticket_inspection.begin(&**trip, *current_stop_index, draw);
             }
         }
         let Some((stop, _)) = self.ticket_inspection.pending() else {
@@ -245,9 +245,9 @@ mod tests {
     #[test]
     fn inspection_stop_is_a_random_stop_after_the_service_starts() {
         let trip = trip();
-        assert_eq!(choose_inspection_stop(&trip, 0), Some((3, "Middle".into())));
+        assert_eq!(choose_inspection_stop(&trip, 0, 0), Some((3, "Middle".into())));
         assert_eq!(
-            choose_inspection_stop(&trip, 1),
+            choose_inspection_stop(&trip, 0, 1),
             Some((4, "Middle 2".into()))
         );
     }
@@ -256,14 +256,14 @@ mod tests {
     fn a_trip_without_a_later_stopping_point_has_no_inspection_stop() {
         let mut trip = trip();
         trip.stops.truncate(3);
-        assert_eq!(choose_inspection_stop(&trip, 0), None);
+        assert_eq!(choose_inspection_stop(&trip, 0, 0), None);
     }
 
     #[test]
     fn a_completed_inspection_does_not_repeat_during_the_same_trip() {
         let trip = trip();
         let mut inspection = TicketInspection::default();
-        inspection.begin(&trip, 0);
+        inspection.begin(&trip, 0, 0);
         assert!(inspection.matches(&trip));
         assert!(inspection.pending().is_some());
 
@@ -331,5 +331,81 @@ mod tests {
         assert_eq!(inspector.pos, current_position);
         assert_eq!(inspector.seat, None);
         assert_eq!(people.seats[&BusId::Player], [false]);
+    }
+
+    /// Po wznowieniu zapisanego dyżuru pośrodku trasy, `choose_inspection_stop`
+    /// nie wybiera już minionego przystanku — tylko te, które są jeszcze przed nami.
+    #[test]
+    fn choose_inspection_stop_skips_stops_already_passed() {
+        let trip = DutyTrip {
+            name: "R1".into(),
+            departure: 3600.0,
+            terminus: "End".into(),
+            public: true,
+            stops: vec![
+                (1, "Start".into(), true),
+                (2, "Pass-through".into(), false),
+                (3, "Middle".into(), true),
+                (4, "Middle 2".into(), true),
+                (5, "End".into(), true),
+            ],
+        };
+
+        // Bieżący indeks 0 (przy starcie): kandydaci to indeksy 2 i 3
+        assert_eq!(
+            choose_inspection_stop(&trip, 0, 0),
+            Some((3, "Middle".into()))
+        );
+        assert_eq!(
+            choose_inspection_stop(&trip, 0, 1),
+            Some((4, "Middle 2".into()))
+        );
+
+        // Bieżący indeks 2 (po Middle): kandydat to tylko indeks 3
+        assert_eq!(
+            choose_inspection_stop(&trip, 2, 0),
+            Some((4, "Middle 2".into()))
+        );
+
+        // Bieżący indeks 3 (po Middle 2): nie ma już Kandidaten
+        assert_eq!(choose_inspection_stop(&trip, 3, 0), None);
+
+        // Bieżący indeks 4 (przy End): brak Kandidaten
+        assert_eq!(choose_inspection_stop(&trip, 4, 0), None);
+    }
+
+    /// Gdy dyżur zmieni się w trakcie inspekcji, nowy los nie przywraca już minionego przystanku.
+    #[test]
+    fn inspection_stop_respects_duty_change_after_boarding() {
+        let trip_start = DutyTrip {
+            name: "R1".into(),
+            departure: 3600.0,
+            terminus: "End".into(),
+            public: true,
+            stops: vec![
+                (1, "Start".into(), true),
+                (2, "Middle".into(), true),
+                (3, "End".into(), true),
+            ],
+        };
+        let trip_late = DutyTrip {
+            name: "R1".into(),
+            departure: 3600.0,
+            terminus: "End".into(),
+            public: true,
+            stops: vec![
+                (1, "Start".into(), true),
+                (2, "Middle".into(), true),
+                (3, "End".into(), true),
+            ],
+        };
+
+        // Inspekcja zaczyna się przy starcie (indeks 0): wybiera Middle (indeks 1)
+        let stop = choose_inspection_stop(&trip_start, 0, 0);
+        assert_eq!(stop, Some((2, "Middle".into())));
+
+        // Gdy dyżur wznowiony jest już po Middle (indeks 1), nie ma już przystanku do wyboru
+        let stop = choose_inspection_stop(&trip_late, 1, 0);
+        assert_eq!(stop, None);
     }
 }
