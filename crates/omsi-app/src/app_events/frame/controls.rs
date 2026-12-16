@@ -44,19 +44,31 @@ impl App {
         ctl.ff_fade = self.settings.ff_fade;
         // ("as the bus": the player's wheel turns as far as the cab's, at every angle, #4154)
         let as_bus = self.settings.wheel_lock == crate::settings::WHEEL_LOCK_BUS;
+        if self.player.is_none() {
+            // (the cached lock belongs to the bus that just went: a raw address could
+            // be handed to another vehicle type next, and read back as its lock)
+            self.input.cab_wheel_lock = None;
+        }
         let bus = self.player.as_ref().filter(|_| as_bus).map(|p| &p.vehicle);
         let lock = if as_bus {
             bus.and_then(|v| {
-                let key = (
-                    std::sync::Arc::as_ptr(&v.ty) as usize,
-                    v.cab_wheel_rotation(),
-                    v.physics.max_steer_deg.to_bits(),
-                );
-                match self.input.cab_wheel_lock {
-                    Some((k, lock)) if k == key => lock,
+                let ty = std::sync::Arc::downgrade(&v.ty);
+                let rotation = v.cab_wheel_rotation();
+                let steer_bits = v.physics.max_steer_deg.to_bits();
+                match &self.input.cab_wheel_lock {
+                    Some(((cached_ty, cached_rotation, cached_bits), lock))
+                        if *cached_rotation == rotation
+                            && *cached_bits == steer_bits
+                            && cached_ty
+                                .upgrade()
+                                .is_some_and(|t| std::sync::Arc::ptr_eq(&t, &v.ty)) =>
+                    {
+                        *lock
+                    }
                     _ => {
                         let lock = v.cab_wheel_lock_to_lock();
-                        self.input.cab_wheel_lock = Some((key, lock));
+                        self.input.cab_wheel_lock =
+                            Some(((ty, rotation, steer_bits), lock));
                         lock
                     }
                 }
@@ -90,9 +102,14 @@ impl App {
             self.menus.game_menu.is_some() || self.menus.chooser.is_some() || self.photo.is_some(),
         );
         let mut analog = ctl.poll();
-        analog.steering = analog
-            .steering
-            .map(|x| omsi_input::steer_curve::one_to_one(x, axle_lock));
+        // (a gamepad's stick keeps its own target in `frame_mouse_drive`: the curve
+        // is for a physical wheel's place, and bending the stick's target with it
+        // would change what the stick asks the wheel for)
+        if !analog.stick {
+            analog.steering = analog
+                .steering
+                .map(|x| omsi_input::steer_curve::one_to_one(x, axle_lock));
+        }
         let actions = std::mem::take(&mut ctl.actions);
         self.input.pad_repeat = std::mem::take(&mut ctl.repeating);
         let moved = match (analog.steering, self.input.last_ctl_steer) {
