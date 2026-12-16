@@ -34,12 +34,14 @@ pub struct SavedSituation {
 pub fn saved_situations(map: &str) -> Vec<SavedSituation> {
     let bases = situation_bases();
     let original = root().ok().map(|r| resolved(&r));
+    let content = content_dir();
     let last = last_situation(map).map(|file| {
-        let editable =
-            content_dir().is_some_and(|content| editable_in(&file, &content, original.as_deref()));
+        let editable = content
+            .as_ref()
+            .is_some_and(|c| editable_in(&file, c, original.as_deref()));
         (file, editable)
     });
-    saved_situations_in(map, last, &bases)
+    saved_situations_in(map, last, &bases, content.as_deref(), original.as_deref())
 }
 
 /// The folder as the file system names it (links and another spelling resolved), or as
@@ -50,16 +52,27 @@ fn resolved(path: &Path) -> PathBuf {
 
 /// Whether `file` in the content folder `content` may be changed: it lies in it (as the file
 /// system resolves both), and the content folder is not the original OMSI 2 installation
-/// under another name - there the original saves stay read-only.
+/// under another name - there the original saves stay read-only. Fails closed: if either
+/// path cannot be canonically resolved, the file is not editable.
 fn editable_in(file: &Path, content: &Path, original: Option<&Path>) -> bool {
-    let content = resolved(content);
-    original != Some(content.as_path()) && resolved(file).starts_with(&content)
+    let Ok(content) = std::fs::canonicalize(content) else {
+        return false;
+    };
+    if original.is_some_and(|o| std::fs::canonicalize(o).is_ok_and(|o| o == content)) {
+        return false;
+    }
+    let Ok(file) = std::fs::canonicalize(file) else {
+        return false;
+    };
+    file.starts_with(&content)
 }
 
 fn saved_situations_in(
     map: &str,
     last: Option<(PathBuf, bool)>,
     bases: &[(PathBuf, bool)],
+    content: Option<&Path>,
+    original: Option<&Path>,
 ) -> Vec<SavedSituation> {
     let mut out: Vec<SavedSituation> = last
         .map(|(file, editable)| SavedSituation {
@@ -74,7 +87,12 @@ fn saved_situations_in(
         .collect();
     if let Some(dir) = Path::new(&map.replace('\\', "/")).parent() {
         for (base, editable) in bases {
-            out.extend(save_slots(&base.join(dir).join("Saves"), *editable));
+            out.extend(save_slots(
+                &base.join(dir).join("Saves"),
+                *editable,
+                content,
+                original,
+            ));
         }
         // "Save the situation" (Ctrl+S) writes the game's one quicksave, for every map: it
         // is offered on the map it was made on. Left out, it was saved where nothing
@@ -82,12 +100,14 @@ fn saved_situations_in(
         for (base, editable) in bases {
             let f = base.join("Situations").join("quicksave.osn");
             if f.is_file() && situation_map(&f).is_some_and(|m| same_map(&m, map)) {
+                let file_editable =
+                    content.is_some_and(|c| editable_in(&f, c, original)) && *editable;
                 out.push(SavedSituation {
                     saved: modified_secs(&f),
                     file: f,
                     name: "Quicksave".into(),
                     slot: false,
-                    editable: *editable,
+                    editable: file_editable,
                     chosen: false,
                 });
             }
@@ -266,7 +286,12 @@ fn modified_secs(p: &Path) -> u64 {
 }
 
 /// The situations in a map's `Saves` folder, the newest first, by their `[name]`.
-fn save_slots(dir: &Path, editable: bool) -> Vec<SavedSituation> {
+fn save_slots(
+    dir: &Path,
+    editable: bool,
+    content: Option<&Path>,
+    original: Option<&Path>,
+) -> Vec<SavedSituation> {
     let mut slots: Vec<SavedSituation> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -295,12 +320,16 @@ fn save_slots(dir: &Path, editable: bool) -> Vec<SavedSituation> {
                         .map(|s| s.to_string_lossy().to_string())
                         .unwrap_or_default()
                 });
+            // each save file's editability is checked against the canonical paths, not
+            // inherited from the base folder: a linked Saves directory to the original
+            // OMSI 2 installation stays read-only even when the base is editable
+            let file_editable = editable && content.is_some_and(|c| editable_in(&f, c, original));
             SavedSituation {
                 saved: modified_secs(&f),
                 file: f,
                 name,
                 slot: true,
-                editable,
+                editable: file_editable,
                 chosen,
             }
         })
@@ -371,10 +400,13 @@ mod save_slot_tests {
         )
         .unwrap();
         std::fs::write(dir.join("notes.txt"), "not a situation").unwrap();
-        let mut names: Vec<String> = save_slots(&dir, true).into_iter().map(|s| s.name).collect();
+        let mut names: Vec<String> = save_slots(&dir, true, Some(dir.as_path()), None)
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
         names.sort();
         assert_eq!(names, ["Slot 1: SD202, 09:00", "Slot 2: NG272, 10:30"]);
-        assert!(save_slots(&dir.join("none"), true).is_empty());
+        assert!(save_slots(&dir.join("none"), true, Some(dir.as_path()), None).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -405,6 +437,8 @@ mod save_slot_tests {
             "maps/Grundorf/global.cfg",
             Some((original.join(map_dir).join("laststn.osn"), false)),
             &bases,
+            Some(&content),
+            Some(&original),
         );
         assert_eq!(situations.len(), 3);
         assert!(!situations[0].editable);
@@ -475,7 +509,7 @@ mod save_slot_tests {
             utf16("[name]\r\nSlot 4: SD202, 10:00\r\n"),
         )
         .unwrap();
-        let mut slots: Vec<(String, bool)> = save_slots(&dir, true)
+        let mut slots: Vec<(String, bool)> = save_slots(&dir, true, Some(dir.as_path()), None)
             .into_iter()
             .map(|s| (s.name, s.chosen))
             .collect();
