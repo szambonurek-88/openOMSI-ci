@@ -489,3 +489,89 @@ fn signalized_points_laid_on_one_another_lead_on_to_the_fork() {
         assert_eq!(next(4), [1, 2], "{how}: from the second way to the fork");
     }
 }
+
+/// Timing only (#5136): 2,500 junctions in 100 tiles of 25, with the points of #5038 laid over
+/// each (or without them), joined at once and tile by tile.
+#[test]
+#[ignore]
+fn timing_of_points() {
+    use std::time::Instant;
+    let at = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    let tile_of = |j: usize| ((j / 25 % 10) as i32, (j / 250) as i32);
+    let build = |points: bool| -> Vec<Vec<Lane>> {
+        let mut tiles = vec![Vec::new(); 100];
+        for j in 0..2500usize {
+            let t = tile_of(j);
+            let x = t.0 as f64 * 300.0 + (j % 5) as f64 * 60.0;
+            let y = t.1 as f64 * 300.0 + (j / 5 % 5) as f64 * 60.0;
+            let mut lane = |id: i64, path: u16, a: DVec3, b: DVec3, kind, light: bool| {
+                let mut l = LaneBuilder::polyline(vec![a, b], kind, 1.435);
+                l.key = Some(LaneKey {
+                    tile: t,
+                    id: j as i64 * 10 + id,
+                    path,
+                });
+                l.source = 2;
+                l.traffic_light = light.then_some((0, path as usize));
+                tiles[(t.1 * 10 + t.0) as usize].push(l);
+            };
+            let r = LaneKind::Rail;
+            lane(1, 0, at(x, y), at(x, y + 10.0), r, false);
+            lane(1, 1, at(x, y + 11.0), at(x, y + 30.0), r, false);
+            lane(1, 2, at(x, y + 11.0), at(x + 3.0, y + 30.0), r, false);
+            if points {
+                lane(2, 0, at(x, y + 10.0), at(x, y + 11.0), r, true);
+                lane(2, 1, at(x, y + 10.0), at(x, y + 11.0), r, true);
+            }
+            for k in 0..3 {
+                let o = 10.0 + k as f64 * 4.0;
+                lane(
+                    3,
+                    k,
+                    at(x + o, y),
+                    at(x + o, y + 25.0),
+                    LaneKind::Street,
+                    false,
+                );
+                lane(
+                    4,
+                    k,
+                    at(x + o, y + 25.0),
+                    at(x + o, y + 50.0),
+                    LaneKind::Street,
+                    k == 0,
+                );
+            }
+        }
+        tiles
+    };
+    for points in [true, false] {
+        let tiles = build(points);
+        for _ in 0..5 {
+            let mut net = Network {
+                lanes: tiles.concat(),
+                ..Default::default()
+            };
+            let t = Instant::now();
+            net.link(1.5);
+            println!("T whole {points} {:.4}", t.elapsed().as_secs_f64() * 1000.0);
+            let mut net = Network {
+                lanes: tiles[..20].concat(),
+                ..Default::default()
+            };
+            net.link(1.5);
+            let (mut sum, mut worst) = (0.0f64, 0.0f64);
+            for t in &tiles[20..] {
+                let new = t.clone();
+                let s = Instant::now();
+                net.extend(new, 1.5);
+                let ms = s.elapsed().as_secs_f64() * 1000.0;
+                sum += ms;
+                worst = worst.max(ms);
+            }
+            println!("T tile {points} {:.4}", sum / 80.0);
+            println!("T worst {points} {worst:.4}");
+            println!("N lanes {points} {}", net.lanes.len());
+        }
+    }
+}

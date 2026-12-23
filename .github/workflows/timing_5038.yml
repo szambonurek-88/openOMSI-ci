@@ -1,0 +1,24 @@
+name: timing 5038
+on: { push: { branches: [timing-5038] } }
+permissions: { contents: read }
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 10 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config
+      - name: build both
+        env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_DEBUG: "0" }
+        run: |
+          b() { cargo test --release --locked -p omsi-sim --lib --no-run --message-format=json | grep -o '"executable":"[^"]*omsi_sim[^"]*"' | tail -1 | cut -d'"' -f4; }
+          cp "$(b)" /tmp/new
+          git show HEAD:base_network.rs > crates/omsi-sim/src/traffic/network.rs
+          cp "$(b)" /tmp/old
+          cmp /tmp/new /tmp/old && exit 1 || true
+      - name: run, taking turns
+        run: |
+          for r in $(seq 1 12); do for v in $([ $((r%2)) = 0 ] && echo old new || echo new old); do
+            /tmp/$v --ignored --exact traffic::extend_tests::timing_of_points --nocapture | grep -E '^(T|N) ' | sed "s/^/$v $r /"; done; done | tee /tmp/out.txt
+          grep -c ' T ' /tmp/out.txt
