@@ -1,5 +1,5 @@
 name: timing 5038
-on: { push: { branches: [timing-5038] } }
+on: { pull_request: { branches: [timing-base] }, push: { branches: [timing-5038] } }
 permissions: { contents: read }
 jobs:
   timing:
